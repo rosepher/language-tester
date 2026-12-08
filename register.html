@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Регистрация ученика — LanguageTester</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
+    })();
+  </script>
+</head>
+<body>
+  <header><div class="container header-inner"><a href="index.html" class="logo">🌍 LanguageTester</a><button id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button></div></header>
+  <main class="container auth-container">
+    <div class="auth-box">
+      <h1>Регистрация ученика</h1>
+      <form id="register-form">
+        <label for="full-name">Имя и фамилия</label>
+        <input type="text" id="full-name" required maxlength="120" autocomplete="name">
+        <label for="email">Email</label>
+        <input type="email" id="email" required autocomplete="email">
+        <label for="password">Пароль</label>
+        <input type="password" id="password" required minlength="6" autocomplete="new-password">
+        <label for="password-confirm">Повторите пароль</label>
+        <input type="password" id="password-confirm" required minlength="6" autocomplete="new-password">
+        <button type="submit" class="btn">Зарегистрироваться</button>
+        <p id="error" class="error" role="alert"></p>
+        <p id="success" class="success" role="status"></p>
+      </form>
+      <p>Уже есть аккаунт? <a href="student-login.html">Войти</a></p>
+      <p><a href="index.html">← На главную</a></p>
+    </div>
+  </main>
+  <script type="module" src="js/theme.js"></script>
+  <script type="module" src="js/register.js"></script>
+</body>
+</html>

@@ -47,11 +47,9 @@ async function loadTestInfo() {
 
 // === Загрузка вопросов теста ===
 async function loadQuestions() {
-  const { data, error } = await supabase
-    .from('questions')
-    .select('*')
-    .eq('test_id', testId)
-    .order('id', { ascending: false });
+  const { data, error } = await supabase.rpc('get_teacher_questions', {
+    p_test_id: testId
+  });
 
   if (error) {
     document.getElementById('questions-list').textContent = 'Ошибка: ' + error.message;
@@ -142,7 +140,11 @@ document.getElementById('question-form').onsubmit = async (e) => {
 
 // === Редактировать ===
 window.editQuestion = async (id) => {
-  const { data } = await supabase.from('questions').select('*').eq('id', id).single();
+  const { data: questions, error } = await supabase.rpc('get_teacher_questions', {
+    p_test_id: testId
+  });
+  if (error) { alert('Ошибка загрузки вопроса: ' + error.message); return; }
+  const data = (questions || []).find(question => String(question.id) === String(id));
   if (!data) return;
 
   document.getElementById('q-id').value = data.id;
