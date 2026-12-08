@@ -15,27 +15,23 @@
 </head>
 <body>
   <header>
-  <div class="container header-inner">
-    <a href="index.html" class="logo">🌍 LanguageTester</a>
-    <nav>
-      <a href="index.html">Главная</a>
-      <a href="login.html" id="login-link">Вход для преподавателя</a>
-      <button id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button>
-    </nav>
-  </div>
+    <div class="container header-inner">
+      <a href="index.html" class="logo">🌍 LanguageTester</a>
+      <nav>
+        <a href="index.html">Главная</a>
+        <a href="student-login.html" id="student-login-link">Вход ученика</a>
+        <a href="register.html" id="register-link">Регистрация</a>
+        <a href="login.html" id="login-link">Вход для преподавателя</a>
+        <button id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button>
+      </nav>
+    </div>
   </header>
-
   <main class="container">
     <section class="hero">
       <h1>Проверь свой уровень английского и испанского</h1>
-      <p>Выберите тест, введите имя — и узнайте результат за 15 минут.</p>
+      <p>Зарегистрируйтесь или войдите в аккаунт ученика, выберите тест и узнайте результат после завершения.</p>
     </section>
-
-    <section class="name-input">
-      <label for="student-name">Ваше имя (для преподавателя):</label>
-      <input type="text" id="student-name" placeholder="Иван Иванов" required>
-    </section>
-
+    <section id="student-greeting" class="student-greeting" hidden></section>
     <section class="filters">
       <select id="filter-lang">
         <option value="">Все языки</option>
@@ -48,18 +44,11 @@
         <option value="b1">B1</option>
       </select>
     </section>
-
     <section id="tests-list" class="languages">
       <p class="muted">Загрузка тестов...</p>
     </section>
-
   </main>
-
-  <footer>
-    <div class="container">
-      <p>© 2026 LanguageTester — курсовой проект</p>
-    </div>
-  </footer>
+  <footer><div class="container"><p>© 2026 LanguageTester — курсовой проект</p></div></footer>
   <script type="module" src="js/theme.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>

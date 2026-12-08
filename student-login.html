@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Вход ученика — LanguageTester</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
+    })();
+  </script>
+</head>
+<body>
+  <header><div class="container header-inner"><a href="index.html" class="logo">🌍 LanguageTester</a><button id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button></div></header>
+  <main class="container auth-container">
+    <div class="auth-box">
+      <h1>Вход для ученика</h1>
+      <form id="student-login-form">
+        <label for="email">Email</label>
+        <input type="email" id="email" required autocomplete="email">
+        <label for="password">Пароль</label>
+        <input type="password" id="password" required autocomplete="current-password">
+        <button type="submit" class="btn">Войти</button>
+        <p id="error" class="error" role="alert"></p>
+      </form>
+      <p>Нет аккаунта? <a href="register.html">Зарегистрироваться</a></p>
+      <p><a href="login.html">Вход для преподавателя</a></p>
+      <p><a href="index.html">← На главную</a></p>
+    </div>
+  </main>
+  <script type="module" src="js/theme.js"></script>
+  <script type="module" src="js/student-login.js"></script>
+</body>
+</html>

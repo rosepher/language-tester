@@ -1,293 +1,166 @@
-import { supabase } from './supabase.js';
+import { supabase, getCurrentUser } from './supabase.js';
 
-// === Перемешивание массива (Фишер—Йетс) ===
-function shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-// === Параметры из URL ===
 const params = new URLSearchParams(location.search);
 const testId = params.get('test_id');
-const studentName = sessionStorage.getItem('student_name') || 'Аноним';
-const shuffleEnabled = params.get('shuffle') !== '0';
+const user = await getCurrentUser();
 
+if (!user || user.role !== 'student') {
+  window.location.href = 'student-login.html';
+  throw new Error('Для прохождения теста требуется аккаунт ученика.');
+}
 if (!testId) {
-  document.querySelector('.question-box').innerHTML =
-    '<p>Не указан тест. Вернитесь на главную.</p>' +
-    '<a href="index.html" class="btn">На главную</a>';
+  document.querySelector('.question-box').textContent = 'Не указан тест. Вернитесь на главную.';
   throw new Error('test_id не указан');
 }
 
-// === Состояние ===
 let currentTest = null;
 let questions = [];
 let current = 0;
-let score = 0;
 let answers = [];
-let timeLeft = 900; // 15 минут
+let timeLeft = 900;
 let timerInterval = null;
 let answered = false;
+let finished = false;
 
-// ==========================================
-// ЗАГРУЗКА ТЕСТА
-// ==========================================
+function shuffle(array) {
+  const result = [...array];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
 async function loadTest() {
-  console.log('=== loadTest START ===', { testId, studentName, shuffleEnabled });
-
-  // 1. Загружаем информацию о тесте
   const { data: test, error: testError } = await supabase
-    .from('tests')
-    .select('*')
-    .eq('id', testId)
-    .single();
+    .from('tests').select('id,title,language,level,is_published')
+    .eq('id', testId).single();
 
-  if (testError || !test) {
-    console.error('Ошибка загрузки теста:', testError);
-    document.querySelector('.question-box').innerHTML =
-      '<p>Тест не найден.</p><a href="index.html" class="btn">На главную</a>';
+  if (testError || !test || !test.is_published) {
+    document.querySelector('.question-box').textContent = 'Тест не найден или ещё не опубликован.';
     return;
   }
-
-  if (!test.is_published) {
-    document.querySelector('.question-box').innerHTML =
-      '<p>Этот тест ещё не опубликован.</p><a href="index.html" class="btn">На главную</a>';
-    return;
-  }
-
   currentTest = test;
 
-  // 2. Загружаем вопросы теста
-  const { data, error } = await supabase
-    .from('questions')
-    .select('*')
-    .eq('test_id', testId);
-
+  // RPC возвращает варианты ответов без correct_option.
+  const { data, error } = await supabase.rpc('get_student_test_questions', { p_test_id: testId });
   if (error) {
-    console.error('Ошибка загрузки вопросов:', error);
-    document.querySelector('.question-box').innerHTML =
-      '<p>Ошибка загрузки вопросов: ' + error.message + '</p>' +
-      '<a href="index.html" class="btn">На главную</a>';
+    document.querySelector('.question-box').textContent =
+      'Не удалось загрузить вопросы. Проверьте, применена ли SQL-миграция в Supabase. ' + error.message;
+    return;
+  }
+  if (!data?.length) {
+    document.querySelector('.question-box').textContent = 'В этом тесте пока нет вопросов.';
     return;
   }
 
-  if (!data || data.length === 0) {
-    document.querySelector('.question-box').innerHTML =
-      '<p>В этом тесте пока нет вопросов.</p>' +
-      '<a href="index.html" class="btn">На главную</a>';
-    return;
-  }
-
-  // 3. Формируем вопросы с перемешанными вариантами
-  questions = data.map(q => {
-    const opts = [
-      { text: q.option_a, correct: q.correct_option === 'a' },
-      { text: q.option_b, correct: q.correct_option === 'b' },
-      { text: q.option_c, correct: q.correct_option === 'c' },
-      { text: q.option_d, correct: q.correct_option === 'd' }
+  questions = data.map(row => {
+    const options = [
+      { key: 'a', text: row.option_a },
+      { key: 'b', text: row.option_b },
+      { key: 'c', text: row.option_c },
+      { key: 'd', text: row.option_d }
     ];
-    const shuffled = shuffleEnabled ? shuffle(opts) : opts;
+    const shuffled = shuffle(options);
     return {
-      id: q.id,
-      question: q.question_text,
-      options: shuffled.map(o => o.text),
-      correct: shuffled.findIndex(o => o.correct),
-      explanation: q.explanation || ''
+      id: row.id,
+      question: row.question_text,
+      options: shuffled,
+      explanation: row.explanation || ''
     };
   });
+  if (params.get('shuffle') !== '0') questions = shuffle(questions);
 
-  // 4. Перемешиваем порядок вопросов
-  if (shuffleEnabled) {
-    questions = shuffle(questions);
-  }
-
-  console.log('Вопросов загружено:', questions.length,
-    shuffleEnabled ? '(с рандомизацией)' : '(без рандомизации)');
-
-  // 5. Заголовок страницы
   document.getElementById('test-title').textContent = test.title;
-  document.title = test.title + ' — LangTest';
-
-  // 6. Таймер и первый вопрос
+  document.title = test.title + ' — LanguageTester';
   startTimer();
   renderQuestion();
 }
 
-// ==========================================
-// ТАЙМЕР
-// ==========================================
 function startTimer() {
-  const timerEl = document.getElementById('timer');
+  const timer = document.getElementById('timer');
   timerInterval = setInterval(() => {
     timeLeft--;
-    const m = Math.floor(timeLeft / 60);
-    const s = timeLeft % 60;
-    timerEl.textContent = `${m}:${s.toString().padStart(2, '0')}`;
-    if (timeLeft <= 60) timerEl.classList.add('warning');
-    if (timeLeft <= 0) {
-      clearInterval(timerInterval);
-      finishTest();
-    }
+    timer.textContent = `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`;
+    if (timeLeft <= 60) timer.classList.add('warning');
+    if (timeLeft <= 0) finishTest();
   }, 1000);
 }
 
-// ==========================================
-// ОТРИСОВКА ВОПРОСА
-// ==========================================
 function renderQuestion() {
   answered = false;
-  const q = questions[current];
-
-  document.getElementById('counter').textContent =
-    `Вопрос ${current + 1} из ${questions.length}`;
-  document.getElementById('progress').style.width =
-    (current / questions.length * 100) + '%';
-  document.getElementById('question').textContent = q.question;
-
-  const feedback = document.getElementById('feedback');
-  feedback.textContent = '';
-  feedback.className = 'feedback';
+  const question = questions[current];
+  document.getElementById('counter').textContent = `Вопрос ${current + 1} из ${questions.length}`;
+  document.getElementById('progress').style.width = (current / questions.length * 100) + '%';
+  document.getElementById('question').textContent = question.question;
+  document.getElementById('feedback').textContent = '';
   document.getElementById('next-btn').style.display = 'none';
-
-  const optionsDiv = document.getElementById('options');
-  optionsDiv.innerHTML = '';
-
-  q.options.forEach((opt, i) => {
-    const btn = document.createElement('button');
-    btn.className = 'option-btn';
-    btn.textContent = `${'ABCD'[i]}) ${opt}`;
-    btn.onclick = () => selectAnswer(i);
-    optionsDiv.appendChild(btn);
+  const options = document.getElementById('options');
+  options.innerHTML = '';
+  question.options.forEach((option, index) => {
+    const button = document.createElement('button');
+    button.className = 'option-btn';
+    button.textContent = `${'ABCD'[index]}) ${option.text}`;
+    button.onclick = () => selectAnswer(index);
+    options.appendChild(button);
   });
 }
 
-// ==========================================
-// ОБРАБОТКА ОТВЕТА
-// ==========================================
 function selectAnswer(index) {
-  if (answered) return;
+  if (answered || finished) return;
   answered = true;
-
-  const q = questions[current];
-  const isCorrect = index === q.correct;
-  const buttons = document.querySelectorAll('.option-btn');
-
-  buttons.forEach((b, i) => {
-    b.disabled = true;
-    if (i === q.correct) b.classList.add('correct');
-    if (i === index && !isCorrect) b.classList.add('wrong');
-  });
-
-  const feedback = document.getElementById('feedback');
-  if (isCorrect) {
-    score++;
-    feedback.textContent = '✅ Правильно!' + (q.explanation ? ' ' + q.explanation : '');
-    feedback.className = 'feedback correct';
-  } else {
-    feedback.textContent =
-      `❌ Неправильно. Верно: ${'ABCD'[q.correct]}) ${q.options[q.correct]}.` +
-      (q.explanation ? ' ' + q.explanation : '');
-    feedback.className = 'feedback wrong';
-  }
-
+  const question = questions[current];
+  const selected = question.options[index];
+  document.querySelectorAll('.option-btn').forEach(button => { button.disabled = true; });
   answers.push({
-    questionId: q.id,
-    question: q.question,
-    userAnswer: q.options[index],
-    userAnswerLetter: 'abcd'[index],
-    correctAnswer: q.options[q.correct],
-    isCorrect: isCorrect
+    question_id: question.id,
+    user_answer: selected.key,
+    question: question.question,
+    selected_text: selected.text,
+    options: question.options.map(option => ({ key: option.key, text: option.text }))
   });
-
-  const nextBtn = document.getElementById('next-btn');
-  nextBtn.style.display = 'block';
-  nextBtn.textContent = current === questions.length - 1 ? 'Завершить →' : 'Далее →';
+  const nextButton = document.getElementById('next-btn');
+  nextButton.style.display = 'block';
+  nextButton.textContent = current === questions.length - 1 ? 'Завершить тест' : 'Далее →';
 }
 
-// ==========================================
-// КНОПКА «ДАЛЕЕ»
-// ==========================================
 document.getElementById('next-btn').onclick = () => {
+  if (!answered || finished) return;
   current++;
-  if (current < questions.length) {
-    renderQuestion();
-  } else {
-    finishTest();
-  }
+  if (current < questions.length) renderQuestion();
+  else finishTest();
 };
 
-// ==========================================
-// ЗАВЕРШЕНИЕ
-// ==========================================
 async function finishTest() {
+  if (finished) return;
+  finished = true;
   clearInterval(timerInterval);
+  document.getElementById('next-btn').disabled = true;
   document.getElementById('progress').style.width = '100%';
+  document.querySelector('.question-box').innerHTML = '<p>Проверяем ответы и сохраняем результат…</p>';
 
-  console.log('=== finishTest START ===');
-  console.log('studentName:', studentName, 'testId:', testId);
-  console.log('score:', score, 'total:', questions.length);
-
-  const percent = Math.round((score / questions.length) * 100);
-
-  // === Сохраняем попытку через RPC (сразу с test_id) ===
-  console.log('=== RPC save_attempt ===');
-  const { data: attemptId, error: err1 } = await supabase.rpc('save_attempt', {
-    p_student_name: studentName,
-    p_language: currentTest.language,
-    p_level: currentTest.level,
-    p_score: score,
-    p_total: questions.length,
-    p_percent: percent,
-    p_test_id: currentTest.id
+  const { data, error } = await supabase.rpc('submit_student_test', {
+    p_test_id: testId,
+    p_answers: answers.map(answer => ({
+      question_id: answer.question_id,
+      user_answer: answer.user_answer
+    }))
   });
 
-  console.log('attemptId:', attemptId, 'error:', err1);
-
-  // === Сохраняем ответы на каждый вопрос ===
-  if (attemptId && !err1) {
-    const rows = answers.map(a => ({
-      attempt_id: attemptId,
-      question_id: a.questionId,
-      user_answer: a.userAnswerLetter,
-      is_correct: a.isCorrect
-    }));
-
-    console.log('=== RPC save_attempt_answers ===');
-    const { error: err2 } = await supabase.rpc('save_attempt_answers', {
-      p_rows: rows
-    });
-    console.log('answers error:', err2);
+  if (error) {
+    document.querySelector('.question-box').innerHTML =
+      '<p class="error">Не удалось сохранить результат: ' + escapeHtml(error.message) +
+      '</p><p>Обновите страницу или обратитесь к преподавателю.</p>';
+    return;
   }
-
-  // === Сохраняем результат для страницы result.html ===
-  sessionStorage.setItem('lastResult', JSON.stringify({
-    studentName,
-    testTitle: currentTest.title,
-    language: currentTest.language,
-    level: currentTest.level,
-    score,
-    total: questions.length,
-    percent,
-    answers
-  }));
-
-  if (err1) {
-    alert('ОШИБКА СОХРАНЕНИЯ: ' + err1.message);
-    console.error(err1);
-  }
-
-  console.log('=== REDIRECT TO result.html ===');
-
-  setTimeout(() => {
-    window.location.href = 'result.html';
-  }, 800);
+  sessionStorage.setItem('lastResult', JSON.stringify(data));
+  window.location.href = 'result.html';
 }
 
-// ==========================================
-// СТАРТ
-// ==========================================
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 loadTest();

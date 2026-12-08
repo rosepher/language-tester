@@ -1,0 +1,205 @@
+-- Student accounts and server-side test evaluation.
+-- Apply this file in Supabase SQL Editor before deploying the frontend changes.
+
+alter table public.profiles
+  add column if not exists full_name text;
+
+alter table public.attempts
+  add column if not exists student_id uuid references auth.users(id) on delete set null;
+
+alter table public.profiles enable row level security;
+
+drop policy if exists "Students can read own profile" on public.profiles;
+create policy "Students can read own profile"
+  on public.profiles for select
+  to authenticated
+  using (id = auth.uid());
+
+drop policy if exists "Students can create own student profile" on public.profiles;
+create policy "Students can create own student profile"
+  on public.profiles for insert
+  to authenticated
+  with check (id = auth.uid() and role = 'student');
+
+drop policy if exists "Students can update own student profile" on public.profiles;
+create policy "Students can update own student profile"
+  on public.profiles for update
+  to authenticated
+  using (id = auth.uid() and role = 'student')
+  with check (id = auth.uid() and role = 'student');
+
+create or replace function public.get_student_test_questions(p_test_id bigint)
+returns table (
+  id bigint,
+  question_text text,
+  option_a text,
+  option_b text,
+  option_c text,
+  option_d text,
+  explanation text
+)
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+begin
+  if auth.uid() is null or not exists (
+    select 1 from public.profiles p where p.id = auth.uid() and p.role = 'student'
+  ) then
+    raise exception 'Требуется аккаунт ученика';
+  end if;
+
+  if not exists (
+    select 1 from public.tests t where t.id = p_test_id and t.is_published = true
+  ) then
+    raise exception 'Тест не найден или не опубликован';
+  end if;
+
+  return query
+    select q.id, q.question_text, q.option_a, q.option_b, q.option_c, q.option_d, q.explanation
+    from public.questions q
+    where q.test_id = p_test_id
+    order by q.id;
+end;
+$$;
+
+create or replace function public.submit_student_test(p_test_id bigint, p_answers jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_student_name text;
+  v_language text;
+  v_level text;
+  v_attempt_id bigint;
+  v_total integer;
+  v_score integer := 0;
+  v_answer jsonb;
+  v_question record;
+  v_user_key text;
+  v_user_text text;
+  v_correct_text text;
+  v_is_correct boolean;
+  v_rows jsonb := '[]'::jsonb;
+  v_answer_count integer := 0;
+begin
+  if v_user_id is null then
+    raise exception 'Необходима авторизация';
+  end if;
+
+  select p.full_name into v_student_name
+  from public.profiles p
+  where p.id = v_user_id and p.role = 'student';
+
+  if v_student_name is null or btrim(v_student_name) = '' then
+    raise exception 'Профиль ученика не найден';
+  end if;
+
+  select t.language, t.level into v_language, v_level
+  from public.tests t
+  where t.id = p_test_id and t.is_published = true;
+
+  if not found then
+    raise exception 'Тест не найден или не опубликован';
+  end if;
+
+  if jsonb_typeof(p_answers) <> 'array' then
+    raise exception 'Ответы должны быть переданы в виде массива';
+  end if;
+
+  select count(*) into v_total
+  from public.questions q where q.test_id = p_test_id;
+
+  if v_total = 0 then
+    raise exception 'В тесте нет вопросов';
+  end if;
+
+  for v_answer in select value from jsonb_array_elements(p_answers)
+  loop
+    v_answer_count := v_answer_count + 1;
+    v_user_key := lower(coalesce(v_answer->>'user_answer', ''));
+    if v_user_key not in ('a', 'b', 'c', 'd') then
+      raise exception 'Недопустимый вариант ответа';
+    end if;
+
+    select q.id, q.question_text, q.option_a, q.option_b, q.option_c, q.option_d,
+           q.correct_option, q.explanation
+      into v_question
+      from public.questions q
+      where q.id = (v_answer->>'question_id')::bigint
+        and q.test_id = p_test_id;
+
+    if not found then
+      raise exception 'Вопрос не относится к выбранному тесту';
+    end if;
+
+    v_user_text := case v_user_key
+      when 'a' then v_question.option_a
+      when 'b' then v_question.option_b
+      when 'c' then v_question.option_c
+      when 'd' then v_question.option_d
+    end;
+    v_correct_text := case lower(v_question.correct_option)
+      when 'a' then v_question.option_a
+      when 'b' then v_question.option_b
+      when 'c' then v_question.option_c
+      when 'd' then v_question.option_d
+    end;
+    v_is_correct := v_user_key = lower(v_question.correct_option);
+
+    if v_is_correct then v_score := v_score + 1; end if;
+
+    v_rows := v_rows || jsonb_build_array(jsonb_build_object(
+      'question_id', v_question.id,
+      'question_text', v_question.question_text,
+      'user_answer_text', v_user_text,
+      'correct_answer_text', v_correct_text,
+      'is_correct', v_is_correct,
+      'explanation', coalesce(v_question.explanation, '')
+    ));
+  end loop;
+
+  if v_answer_count <> v_total then
+    raise exception 'Количество ответов не совпадает с количеством вопросов';
+  end if;
+
+  insert into public.attempts
+    (student_name, language, level, score, total, percent, test_id, student_id)
+  values
+    (v_student_name, v_language, v_level, v_score, v_total,
+     round((v_score::numeric / v_total) * 100)::integer, p_test_id, v_user_id)
+  returning id into v_attempt_id;
+
+  insert into public.attempt_answers (attempt_id, question_id, user_answer, is_correct)
+  select v_attempt_id, (item->>'question_id')::bigint,
+         lower(item->>'user_answer'), (item->>'is_correct')::boolean
+  from jsonb_array_elements(
+    (select jsonb_agg(jsonb_build_object(
+      'question_id', (p->>'question_id')::bigint,
+      'user_answer', lower(p->>'user_answer'),
+      'is_correct', lower(p->>'user_answer') = lower(q.correct_option)
+    ))
+     from jsonb_array_elements(p_answers) p
+     join public.questions q on q.id = (p->>'question_id')::bigint and q.test_id = p_test_id)
+  ) item;
+
+  return jsonb_build_object(
+    'attempt_id', v_attempt_id,
+    'student_name', v_student_name,
+    'language', v_language,
+    'level', v_level,
+    'score', v_score,
+    'total', v_total,
+    'percent', round((v_score::numeric / v_total) * 100)::integer,
+    'answers', v_rows
+  );
+end;
+$$;
+
+revoke all on function public.get_student_test_questions(bigint) from public;
+revoke all on function public.submit_student_test(bigint, jsonb) from public;
+grant execute on function public.get_student_test_questions(bigint) to authenticated;
+grant execute on function public.submit_student_test(bigint, jsonb) to authenticated;
