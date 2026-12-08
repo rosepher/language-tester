@@ -55,13 +55,6 @@ create policy "Students can update own student profile"
   using (id = auth.uid() and role = 'student')
   with check (id = auth.uid() and role = 'student');
 
--- Keep answer keys out of direct PostgREST table reads. Teachers receive them
--- only through this role-checked function.
-revoke select on public.questions from anon, authenticated;
-grant select (id, test_id, question_text, option_a, option_b, option_c, option_d,
-              explanation, language, level, created_by)
-  on public.questions to anon, authenticated;
-
 create or replace function public.get_teacher_questions(p_test_id bigint)
 returns table (
   id bigint,
