@@ -16,7 +16,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $function$
 begin
   insert into public.profiles (id, full_name, role)
   values (
@@ -29,7 +29,7 @@ begin
     where public.profiles.role = 'student';
   return new;
 end;
-$;
+$function$;
 
 drop trigger if exists create_student_profile_after_signup on auth.users;
 create trigger create_student_profile_after_signup
@@ -80,7 +80,7 @@ returns table (
 language plpgsql
 security definer
 set search_path = public, auth
-as $
+as $function$
 begin
   if auth.uid() is null or not exists (
     select 1 from public.profiles p where p.id = auth.uid() and p.role = 'teacher'
@@ -95,7 +95,7 @@ begin
     where q.test_id = p_test_id
     order by q.id desc;
 end;
-$;
+$function$;
 
 revoke all on function public.get_teacher_questions(bigint) from public;
 grant execute on function public.get_teacher_questions(bigint) to authenticated;
@@ -113,7 +113,7 @@ returns table (
 language plpgsql
 security definer
 set search_path = public, auth
-as $$
+as $function$
 begin
   if auth.uid() is null or not exists (
     select 1 from public.profiles p where p.id = auth.uid() and p.role = 'student'
@@ -133,14 +133,14 @@ begin
     where q.test_id = p_test_id
     order by q.id;
 end;
-$$;
+$function$;
 
 create or replace function public.submit_student_test(p_test_id bigint, p_answers jsonb)
 returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth
-as $$
+as $function$
 declare
   v_user_id uuid := auth.uid();
   v_student_name text;
@@ -290,7 +290,7 @@ begin
     'answers', v_review
   );
 end;
-$$;
+$function$;
 
 revoke all on function public.get_student_test_questions(bigint) from public;
 revoke all on function public.submit_student_test(bigint, jsonb) from public;
