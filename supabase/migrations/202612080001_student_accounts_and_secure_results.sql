@@ -9,6 +9,33 @@ alter table public.attempts
 
 alter table public.profiles enable row level security;
 
+-- Create the student profile inside the Auth transaction. This also works when
+-- email confirmation is enabled and signUp does not return an authenticated session.
+create or replace function public.create_student_profile_for_signup()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  insert into public.profiles (id, full_name, role)
+  values (
+    new.id,
+    coalesce(nullif(btrim(new.raw_user_meta_data->>'full_name'), ''), split_part(new.email, '@', 1)),
+    'student'
+  )
+  on conflict (id) do update
+    set full_name = excluded.full_name
+    where public.profiles.role = 'student';
+  return new;
+end;
+$;
+
+drop trigger if exists create_student_profile_after_signup on auth.users;
+create trigger create_student_profile_after_signup
+  after insert on auth.users
+  for each row execute function public.create_student_profile_for_signup();
+
 drop policy if exists "Students can read own profile" on public.profiles;
 create policy "Students can read own profile"
   on public.profiles for select

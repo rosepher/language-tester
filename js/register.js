@@ -26,7 +26,7 @@ form.onsubmit = async (event) => {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { data: { full_name: fullName, role: 'student' } }
+    options: { data: { full_name: fullName } }
   });
 
   if (error) {
@@ -34,19 +34,8 @@ form.onsubmit = async (event) => {
     return;
   }
 
-  if (data.user) {
-    const { error: profileError } = await supabase.from('profiles').upsert({
-      id: data.user.id,
-      full_name: fullName,
-      role: 'student'
-    }, { onConflict: 'id' });
-
-    if (profileError) {
-      errorEl.textContent = 'Аккаунт создан, но профиль не сохранился. Обратитесь к администратору: ' + profileError.message;
-      return;
-    }
-  }
-
+  // The SQL trigger creates the student profile in the same Auth transaction,
+  // including projects where email confirmation is enabled.
   if (data.session) {
     window.location.href = 'index.html';
   } else {
