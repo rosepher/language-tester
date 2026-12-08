@@ -74,7 +74,7 @@ declare
   v_student_name text;
   v_language text;
   v_level text;
-  v_attempt_id bigint;
+  v_attempt_id public.attempts.id%type;
   v_total integer;
   v_score integer := 0;
   v_answer jsonb;
@@ -83,7 +83,8 @@ declare
   v_user_text text;
   v_correct_text text;
   v_is_correct boolean;
-  v_rows jsonb := '[]'::jsonb;
+  v_review jsonb := '[]'::jsonb;
+  v_db_rows jsonb := '[]'::jsonb;
   v_answer_count integer := 0;
 begin
   if v_user_id is null then
@@ -152,7 +153,7 @@ begin
 
     if v_is_correct then v_score := v_score + 1; end if;
 
-    v_rows := v_rows || jsonb_build_array(jsonb_build_object(
+    v_review := v_review || jsonb_build_array(jsonb_build_object(
       'question_id', v_question.id,
       'question_text', v_question.question_text,
       'user_answer_text', v_user_text,
@@ -160,31 +161,48 @@ begin
       'is_correct', v_is_correct,
       'explanation', coalesce(v_question.explanation, '')
     ));
+    v_db_rows := v_db_rows || jsonb_build_array(jsonb_build_object(
+      'question_id', v_question.id,
+      'user_answer', v_user_key,
+      'is_correct', v_is_correct
+    ));
   end loop;
 
   if v_answer_count <> v_total then
     raise exception 'Количество ответов не совпадает с количеством вопросов';
   end if;
 
-  insert into public.attempts
-    (student_name, language, level, score, total, percent, test_id, student_id)
-  values
-    (v_student_name, v_language, v_level, v_score, v_total,
-     round((v_score::numeric / v_total) * 100)::integer, p_test_id, v_user_id)
-  returning id into v_attempt_id;
+  -- Reuse the repository's existing RPCs so their table-column contract stays intact.
+  select public.save_attempt(
+    p_student_name => v_student_name,
+    p_language => v_language,
+    p_level => v_level,
+    p_score => v_score,
+    p_total => v_total,
+    p_percent => round((v_score::numeric / v_total) * 100)::integer,
+    p_test_id => p_test_id
+  ) into v_attempt_id;
 
-  insert into public.attempt_answers (attempt_id, question_id, user_answer, is_correct)
-  select v_attempt_id, (item->>'question_id')::bigint,
-         lower(item->>'user_answer'), (item->>'is_correct')::boolean
-  from jsonb_array_elements(
-    (select jsonb_agg(jsonb_build_object(
-      'question_id', (p->>'question_id')::bigint,
-      'user_answer', lower(p->>'user_answer'),
-      'is_correct', lower(p->>'user_answer') = lower(q.correct_option)
-    ))
-     from jsonb_array_elements(p_answers) p
-     join public.questions q on q.id = (p->>'question_id')::bigint and q.test_id = p_test_id)
-  ) item;
+  if v_attempt_id is null then
+    raise exception 'Не удалось создать попытку тестирования';
+  end if;
+
+  update public.attempts
+    set student_id = v_user_id
+    where id = v_attempt_id;
+
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'attempt_id', v_attempt_id,
+      'question_id', (item->>'question_id')::bigint,
+      'user_answer', item->>'user_answer',
+      'is_correct', (item->>'is_correct')::boolean
+    )
+  ), '[]'::jsonb)
+  into v_db_rows
+  from jsonb_array_elements(v_db_rows) as rows(item);
+
+  perform public.save_attempt_answers(p_rows => v_db_rows);
 
   return jsonb_build_object(
     'attempt_id', v_attempt_id,
@@ -194,7 +212,7 @@ begin
     'score', v_score,
     'total', v_total,
     'percent', round((v_score::numeric / v_total) * 100)::integer,
-    'answers', v_rows
+    'answers', v_review
   );
 end;
 $$;
