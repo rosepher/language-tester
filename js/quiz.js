@@ -83,7 +83,7 @@ function startTimer() {
     timeLeft--;
     timer.textContent = `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`;
     if (timeLeft <= 60) timer.classList.add('warning');
-    if (timeLeft <= 0) finishTest();
+    if (timeLeft <= 0) finishTest(true);
   }, 1000);
 }
 
@@ -131,10 +131,18 @@ document.getElementById('next-btn').onclick = () => {
   else finishTest();
 };
 
-async function finishTest() {
+async function finishTest(timedOut = false) {
   if (finished) return;
   finished = true;
   clearInterval(timerInterval);
+  if (timedOut) {
+    const answeredIds = new Set(answers.map(answer => String(answer.question_id)));
+    questions.forEach(question => {
+      if (!answeredIds.has(String(question.id))) {
+        answers.push({ question_id: question.id, user_answer: '' });
+      }
+    });
+  }
   document.getElementById('next-btn').disabled = true;
   document.getElementById('progress').style.width = '100%';
   document.querySelector('.question-box').innerHTML = '<p>Проверяем ответы и сохраняем результат…</p>';

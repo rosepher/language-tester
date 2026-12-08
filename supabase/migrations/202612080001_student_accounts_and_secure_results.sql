@@ -197,7 +197,7 @@ begin
   loop
     v_answer_count := v_answer_count + 1;
     v_user_key := lower(coalesce(v_answer->>'user_answer', ''));
-    if v_user_key not in ('a', 'b', 'c', 'd') then
+    if v_user_key not in ('', 'a', 'b', 'c', 'd') then
       raise exception 'Недопустимый вариант ответа';
     end if;
 
@@ -212,19 +212,19 @@ begin
       raise exception 'Вопрос не относится к выбранному тесту';
     end if;
 
-    v_user_text := case v_user_key
+    v_user_text := coalesce(case v_user_key
       when 'a' then v_question.option_a
       when 'b' then v_question.option_b
       when 'c' then v_question.option_c
       when 'd' then v_question.option_d
-    end;
+    end, 'Не отвечено');
     v_correct_text := case lower(v_question.correct_option)
       when 'a' then v_question.option_a
       when 'b' then v_question.option_b
       when 'c' then v_question.option_c
       when 'd' then v_question.option_d
     end;
-    v_is_correct := v_user_key = lower(v_question.correct_option);
+    v_is_correct := v_user_key <> '' and v_user_key = lower(v_question.correct_option);
 
     if v_is_correct then v_score := v_score + 1; end if;
 
