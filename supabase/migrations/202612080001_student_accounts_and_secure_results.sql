@@ -55,6 +55,51 @@ create policy "Students can update own student profile"
   using (id = auth.uid() and role = 'student')
   with check (id = auth.uid() and role = 'student');
 
+-- Keep answer keys out of direct PostgREST table reads. Teachers receive them
+-- only through this role-checked function.
+revoke select on public.questions from anon, authenticated;
+grant select (id, test_id, question_text, option_a, option_b, option_c, option_d,
+              explanation, language, level, created_by)
+  on public.questions to anon, authenticated;
+
+create or replace function public.get_teacher_questions(p_test_id bigint)
+returns table (
+  id bigint,
+  test_id bigint,
+  question_text text,
+  option_a text,
+  option_b text,
+  option_c text,
+  option_d text,
+  correct_option text,
+  explanation text,
+  language text,
+  level text,
+  created_by uuid
+)
+language plpgsql
+security definer
+set search_path = public, auth
+as $
+begin
+  if auth.uid() is null or not exists (
+    select 1 from public.profiles p where p.id = auth.uid() and p.role = 'teacher'
+  ) then
+    raise exception 'Доступ разрешён только преподавателю';
+  end if;
+
+  return query
+    select q.id, q.test_id, q.question_text, q.option_a, q.option_b, q.option_c,
+           q.option_d, q.correct_option, q.explanation, q.language, q.level, q.created_by
+    from public.questions q
+    where q.test_id = p_test_id
+    order by q.id desc;
+end;
+$;
+
+revoke all on function public.get_teacher_questions(bigint) from public;
+grant execute on function public.get_teacher_questions(bigint) to authenticated;
+
 create or replace function public.get_student_test_questions(p_test_id bigint)
 returns table (
   id bigint,
@@ -143,6 +188,9 @@ begin
 
   if v_total = 0 then
     raise exception 'В тесте нет вопросов';
+  end if;
+  if (select count(distinct value->>'question_id') from jsonb_array_elements(p_answers)) <> v_total then
+    raise exception 'Каждый вопрос должен иметь ровно один ответ';
   end if;
 
   for v_answer in select value from jsonb_array_elements(p_answers)
